@@ -112,18 +112,25 @@ class AccountMove(models.Model):
     avatax_response_log = fields.Text(
         "Avatax API Response Log", readonly=True, copy=False
     )
+    committed_to_avatax = fields.Datetime(
+        "Committed to Avatax", readonly=True, copy=False
+    )
 
     @api.model
     @api.depends("company_id")
     def _compute_hide_exemption(self):
-        avatax_config = self.env.company.get_avatax_config_company()
         for inv in self:
-            inv.hide_exemption = avatax_config.hide_exemption
+            avatax_config = (
+                inv.company_id or self.env.company
+            ).get_avatax_config_company()
+            inv.hide_exemption = bool(avatax_config.hide_exemption)
 
     hide_exemption = fields.Boolean(
         "Hide Exemption & Tax Based on shipping address",
         compute=_compute_hide_exemption,  # For past transactions visibility
-        default=lambda self: self.env.company.get_avatax_config_company,
+        default=lambda self: bool(
+            self.env.company.get_avatax_config_company().hide_exemption
+        ),
         help="Uncheck the this field to show exemption fields on SO/Invoice form view. "
         "Also, it will show Tax based on shipping address button",
     )
@@ -240,6 +247,7 @@ class AccountMove(models.Model):
             Tax = self.env["account.tax"]
             tax_result_lines = {int(x["lineNumber"]): x for x in tax_result["lines"]}
             taxes_to_set = {}
+            TaxCompany = Tax.with_company(self.company_id)
             for line in self.invoice_line_ids:
                 tax_result_line = tax_result_lines.get(line.id)
                 if tax_result_line:
@@ -251,7 +259,7 @@ class AccountMove(models.Model):
                             / tax_result_line["taxableAmount"]
                         )
                     rate = round(tax_calculation * 100, 4)
-                    tax = Tax.get_avalara_tax(rate, doc_type)
+                    tax = TaxCompany.get_avalara_tax(rate, doc_type)
                     if tax and tax not in line.tax_ids:
                         line_taxes = line.tax_ids.filtered(lambda x: not x.is_avatax)
                         taxes_to_set[line.id] = line_taxes | tax
@@ -315,14 +323,19 @@ class AccountMove(models.Model):
                 and (invoice.state == "draft" or commit)
             ):
                 invoice._avatax_compute_tax(commit=commit)
+                if commit:
+                    avatax_config = invoice.company_id.get_avatax_config_company()
+                    if avatax_config and not avatax_config.disable_tax_reporting:
+                        invoice.committed_to_avatax = fields.Datetime.now()
         return True
 
     def avatax_commit_taxes(self):
         for invoice in self:
             avatax_config = invoice.company_id.get_avatax_config_company()
-            if not avatax_config.disable_tax_reporting:
+            if avatax_config and not avatax_config.disable_tax_reporting:
                 doc_type = invoice._get_avatax_doc_type()
                 avatax_config.commit_transaction(invoice.name, doc_type)
+                invoice.committed_to_avatax = fields.Datetime.now()
         return True
 
     def is_avatax_calculated(self):
@@ -335,9 +348,9 @@ class AccountMove(models.Model):
     def _post(self, soft=True):
         for invoice in self:
             if invoice.is_avatax_calculated():
-                avatax_config = self.company_id.get_avatax_config_company()
+                avatax_config = invoice.company_id.get_avatax_config_company()
                 if avatax_config and avatax_config.force_address_validation:
-                    for addr in [self.partner_id, self.partner_shipping_id]:
+                    for addr in [invoice.partner_id, invoice.partner_shipping_id]:
                         if not addr.date_validation:
                             # The Validate action will be interrupted
                             # if the address is not validated
@@ -352,9 +365,11 @@ class AccountMove(models.Model):
         res = super()._post(soft=soft)
         for invoice in res:
             if invoice.is_avatax_calculated():
-                # We can only commit to Avatax after validating the invoice
-                # because we need the generated Invoice number
-                invoice.avatax_compute_taxes(commit=True)
+                avatax_config = invoice.company_id.get_avatax_config_company()
+                if avatax_config and avatax_config.commit_to_avatax == "invoice_posting":
+                    # We can only commit to Avatax after validating the invoice
+                    # because we need the generated Invoice number
+                    invoice.avatax_compute_taxes(commit=True)
         return res
 
     # prepare_return in v12
@@ -394,6 +409,7 @@ class AccountMove(models.Model):
             if avatax_config:
                 doc_type = invoice._get_avatax_doc_type()
                 avatax_config.void_transaction(invoice.name, doc_type)
+                invoice.committed_to_avatax = False
         return res
 
     @api.onchange(
@@ -404,7 +420,9 @@ class AccountMove(models.Model):
         "partner_id",
     )
     def onchange_avatax_calculation(self):
-        avatax_config = self.env.company.get_avatax_config_company()
+        avatax_config = (
+            self.company_id or self.env.company
+        ).get_avatax_config_company()
         self.calculate_tax_on_save = False
         if avatax_config.invoice_calculate_tax:
             if (
@@ -426,13 +444,15 @@ class AccountMove(models.Model):
 
     def write(self, vals):
         result = super().write(vals)
-        avatax_config = self.env.company.get_avatax_config_company()
         for record in self:
+            avatax_config = (
+                record.company_id or self.env.company
+            ).get_avatax_config_company()
             if (
                 avatax_config.invoice_calculate_tax
                 and record.calculate_tax_on_save
                 and record.state == "draft"
-                and not self._context.get("skip_second_write", False)
+                and not self.env.context.get("skip_second_write", False)
             ):
                 record.with_context(skip_second_write=True).write(
                     {"calculate_tax_on_save": False}
@@ -443,12 +463,14 @@ class AccountMove(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         moves = super().create(vals_list)
-        avatax_config = self.env.company.get_avatax_config_company()
         for move in moves:
+            avatax_config = (
+                move.company_id or self.env.company
+            ).get_avatax_config_company()
             if (
                 avatax_config.invoice_calculate_tax
                 and move.calculate_tax_on_save
-                and not self._context.get("skip_second_write", False)
+                and not self.env.context.get("skip_second_write", False)
             ):
                 move.with_context(skip_second_write=True).write(
                     {"calculate_tax_on_save": False}

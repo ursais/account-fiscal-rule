@@ -16,9 +16,11 @@ class SaleOrder(models.Model):
     @api.model
     @api.depends("company_id", "partner_id", "partner_invoice_id", "state")
     def _compute_hide_exemption(self):
-        avatax_config = self.env.company.get_avatax_config_company()
         for order in self:
-            order.hide_exemption = avatax_config.hide_exemption
+            avatax_config = (
+                order.company_id or self.env.company
+            ).get_avatax_config_company()
+            order.hide_exemption = bool(avatax_config.hide_exemption)
 
     hide_exemption = fields.Boolean(
         "Hide Exemption & Tax Based on shipping address",
@@ -198,6 +200,7 @@ class SaleOrder(models.Model):
             log_to_record=self,
         )
         tax_result_lines = {int(x["lineNumber"]): x for x in tax_result["lines"]}
+        TaxCompany = Tax.with_company(self.company_id)
         for line in self.order_line:
             tax_result_line = tax_result_lines.get(line.id)
             if tax_result_line:
@@ -212,7 +215,7 @@ class SaleOrder(models.Model):
                         / tax_result_line["taxableAmount"]
                     )
                 rate = round(tax_calculation * 100, 4)
-                tax = Tax.get_avalara_tax(rate, doc_type)
+                tax = TaxCompany.get_avalara_tax(rate, doc_type)
                 if tax not in line.tax_ids:
                     line_taxes = (
                         tax
@@ -264,7 +267,9 @@ class SaleOrder(models.Model):
         "partner_id",
     )
     def onchange_avatax_calculation(self):
-        avatax_config = self.env.company.get_avatax_config_company()
+        avatax_config = (
+            self.company_id or self.env.company
+        ).get_avatax_config_company()
         self.calculate_tax_on_save = False
         if avatax_config.sale_calculate_tax:
             if (
@@ -287,12 +292,14 @@ class SaleOrder(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         sales = super().create(vals_list)
-        avatax_config = self.env.company.get_avatax_config_company()
         for sale in sales:
+            avatax_config = (
+                sale.company_id or self.env.company
+            ).get_avatax_config_company()
             if (
                 avatax_config.sale_calculate_tax
                 and sale.calculate_tax_on_save
-                and not self._context.get("skip_second_write", False)
+                and not self.env.context.get("skip_second_write", False)
             ):
                 sale.with_context(skip_second_write=True).write(
                     {
@@ -304,13 +311,15 @@ class SaleOrder(models.Model):
 
     def write(self, vals):
         result = super().write(vals)
-        avatax_config = self.env.company.get_avatax_config_company()
         for record in self:
+            avatax_config = (
+                record.company_id or self.env.company
+            ).get_avatax_config_company()
             if (
                 avatax_config.sale_calculate_tax
                 and record.calculate_tax_on_save
                 and record.state != "done"
-                and not self._context.get("skip_second_write", False)
+                and not self.env.context.get("skip_second_write", False)
             ):
                 record.with_context(skip_second_write=True).write(
                     {

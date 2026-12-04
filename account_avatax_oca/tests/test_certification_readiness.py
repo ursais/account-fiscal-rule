@@ -4,7 +4,9 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from odoo.exceptions import RedirectWarning
 from odoo.tests import common
+from odoo.tests.common import tagged
 
 from ..models import avatax_rest_api
 from ..models.avatax_rest_api import AvaTaxRESTService
@@ -75,6 +77,7 @@ class FakeAvataxClientCapture:
         )
 
 
+@tagged("-at_install", "post_install")
 class TestCertificationReadiness(common.TransactionCase):
     def _build_service(self):
         with patch.object(avatax_rest_api, "AvataxClient", FakeAvataxClientCapture):
@@ -176,3 +179,142 @@ class TestCertificationReadiness(common.TransactionCase):
         self.assertEqual(payload["exemptionNo"], "EXEMPT-100")
         self.assertEqual(payload["lines"][0]["amount"], -15.0)
         self.assertEqual(payload["taxOverride"]["type"], "TaxDate")
+
+    def test_partner_get_avatax_address_lat_long_and_street(self):
+        us = self.env.ref("base.us")
+        ca = self.env.ref("base.state_us_5")
+        partner_coords = self.env["res.partner"].create({
+            "name": "Geo Coords Only",
+            "partner_latitude": 34.0522,
+            "partner_longitude": -118.2437,
+        })
+        self.assertEqual(
+            partner_coords.get_avatax_address(),
+            {"latitude": 34.0522, "longitude": -118.2437},
+        )
+        partner_addr = self.env["res.partner"].create({
+            "name": "Street Address Partner",
+            "street": "350 Mission St",
+            "city": "San Francisco",
+            "state_id": ca.id,
+            "country_id": us.id,
+            "zip": "94105",
+        })
+        self.assertEqual(
+            partner_addr.get_avatax_address(),
+            {
+                "city": "San Francisco",
+                "country": "US",
+                "line1": "350 Mission St",
+                "postalCode": "94105",
+                "region": "CA",
+            },
+        )
+
+    def test_deferred_commit_and_closing_lock_guard(self):
+        company = self.env["res.company"].create({"name": "Deferred Commit Co"})
+        ava_cfg = self.env["avalara.salestax"].create({
+            "company_id": company.id,
+            "account_number": "12345",
+            "license_key": "KEY-12345",
+            "company_code": "DEF-CO",
+            "commit_to_avatax": "prior_account_close",
+        })
+        fp = self.env["account.fiscal.position"].create({
+            "name": "AvaTax Deferred",
+            "company_id": company.id,
+            "is_avatax": True,
+        })
+        us = self.env.ref("base.us")
+        ca = self.env.ref("base.state_us_5")
+        company.partner_id.write({
+            "street": "350 Mission St",
+            "city": "San Francisco",
+            "state_id": ca.id,
+            "country_id": us.id,
+            "zip": "94105",
+        })
+        partner = self.env["res.partner"].with_company(company).create({
+            "name": "Deferred Customer",
+            "company_id": company.id,
+            "street": "100 Main St",
+            "city": "Redlands",
+            "state_id": ca.id,
+            "country_id": us.id,
+            "zip": "92373",
+            "customer_code": "CUST-DEF-1",
+            "property_account_position_id": fp.id,
+        })
+        tax_group = self.env["account.tax.group"].create({
+            "name": "AvaTax Def",
+            "company_id": company.id,
+        })
+        self.env["account.tax"].with_company(company).create({
+            "name": "AVATAX",
+            "amount_type": "percent",
+            "amount": 0.0,
+            "type_tax_use": "sale",
+            "is_avatax": True,
+            "company_id": company.id,
+            "tax_group_id": tax_group.id,
+            "country_id": us.id,
+        })
+        journal = self.env["account.journal"].create({
+            "name": "Sales Def",
+            "code": "SDEF",
+            "type": "sale",
+            "company_id": company.id,
+        })
+        income_acc = self.env["account.account"].create({
+            "name": "Sales Income",
+            "code": "4000DF",
+            "account_type": "income",
+            "company_ids": [(4, company.id)],
+        })
+        receivable_acc = self.env["account.account"].create({
+            "name": "AR Def",
+            "code": "1200DF",
+            "account_type": "asset_receivable",
+            "reconcile": True,
+            "company_ids": [(4, company.id)],
+        })
+        partner.with_company(company).property_account_receivable_id = receivable_acc.id
+        move = self.env["account.move"].with_company(company).create({
+            "move_type": "out_invoice",
+            "company_id": company.id,
+            "partner_id": partner.id,
+            "journal_id": journal.id,
+            "fiscal_position_id": fp.id,
+            "invoice_date": "2026-03-06",
+            "date": "2026-03-06",
+            "invoice_line_ids": [(0, 0, {
+                "name": "Service",
+                "account_id": income_acc.id,
+                "price_unit": 100.0,
+                "quantity": 1.0,
+            })],
+        })
+        line_id = move.invoice_line_ids[0].id
+        fake_tax_resp = {
+            "totalTax": 0.0,
+            "lines": [{
+                "lineNumber": str(line_id),
+                "taxableAmount": 100.0,
+                "tax": 0.0,
+                "taxCalculated": 0.0,
+                "details": [],
+            }],
+        }
+        with patch.object(
+            type(ava_cfg), "create_transaction", return_value=fake_tax_resp
+        ):
+            move.action_post()
+            self.assertEqual(move.state, "posted")
+            self.assertFalse(move.committed_to_avatax)
+
+            with self.assertRaises(RedirectWarning):
+                company._validate_locks({"fiscalyear_lock_date": "2026-03-31"})
+
+            move.avatax_compute_taxes(commit=True)
+            self.assertTrue(move.committed_to_avatax)
+            company._validate_locks({"fiscalyear_lock_date": "2026-03-31"})

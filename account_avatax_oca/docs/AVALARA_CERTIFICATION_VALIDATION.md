@@ -29,6 +29,13 @@
   - Verifies request payload includes key certification fields and diversity signals
     (multi-line, shipping, location, exemption/entity use, return override).
 
+### 3) Odoo `19.0` Certification Ports (`16.0`–`18.0` → `19.0`)
+- Ported `ResPartner.get_avatax_address()` (`3ed14a9c`) for Lat/Long coordinates.
+- Ported `commit_to_avatax` / `committed_to_avatax`, `Commit to Avatax` server action (`account_move_action.xml`), `Not Committed to Avatax` filter (`account_move_view.xml`), and Odoo 19 `ResCompany._validate_locks()` period-closing guard (`9c52580e` + `819ce9d5`).
+- Added `_log_certified_client_header()` inside `AvaTaxRESTService.call()` (`c4079047`) and updated `company_id` lookups for multi-company safety.
+- Removed duplicate `description` field from `views/product_view.xml` (`3e57ed85`).
+- Ported missing tests to `tests/test_rest_api.py` and added `test_partner_get_avatax_address_lat_long_and_street` + `test_deferred_commit_and_closing_lock_guard` to `tests/test_certification_readiness.py`.
+
 ## Working Test Matrix
 - See `docs/AVALARA_CERTIFICATION_TEST_MATRIX.md` for the draft matrix used until
   official certification test cases are provided.

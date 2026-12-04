@@ -155,6 +155,20 @@ class AvalaraSalestax(models.Model):
         help="Uncheck the this field to show exemption fields on SO/Invoice form view. "
         "Also, it will show Tax based on shipping address button",
     )
+    commit_to_avatax = fields.Selection(
+        [
+            ("invoice_posting", "Invoice Posting"),
+            ("prior_managment_close", "Prior to Management Closing"),
+            ("prior_account_close", "Prior to Account Closing"),
+        ],
+        default="invoice_posting",
+        help="Invoice posting - commits to Avatax immediately on invoice posting. "
+        "Prior to Management Closing - prevents setting sales/fiscal closing lock "
+        "if there are posted invoices not committed to Avatax. "
+        "Prior to Account Closing - prevents setting fiscal/hard closing lock "
+        "if there are posted invoices not committed to Avatax.",
+        required=True,
+    )
     # TODO: add option to Display Prices with Tax Included
     # Enabled the tax inclusive flag in the GetTax Request.
 
@@ -208,7 +222,7 @@ class AvalaraSalestax(models.Model):
         self.ensure_one()
         avatax_config = self
 
-        currency_code = self.env.company.currency_id.name
+        currency_code = (self.company_id or self.env.company).currency_id.name
         if currency_id:
             currency_code = currency_id.name
 
@@ -216,11 +230,12 @@ class AvalaraSalestax(models.Model):
             if not avatax_config.auto_generate_customer_code:
                 raise UserError(
                     self.env._(
-                        "Customer Code for customer %(partner.name)s not defined.\n\n  "
+                        "Customer Code for customer %s not defined.\n\n  "
                         "You can edit the Customer Code in customer profile. "
                         'You can fix by clicking "Generate Customer Code" '
                         "button in the customer contact information"
                     )
+                    % partner.name
                 )
             else:
                 partner.generate_cust_code()

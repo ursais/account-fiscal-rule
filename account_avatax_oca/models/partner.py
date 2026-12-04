@@ -157,7 +157,9 @@ class ResPartner(models.Model):
                 partner.display_name,
             )
             return False
-        avatax_config = self.env.company.get_avatax_config_company()
+        avatax_config = (
+            partner.company_id or self.env.company
+        ).get_avatax_config_company()
         # Skip automatic validation for countries not supported by Avatax
         supported_countries = [x.code for x in avatax_config.country_ids]
         country_code = partner.country_id.code
@@ -180,6 +182,24 @@ class ResPartner(models.Model):
             partner.country_id.code,
         )
         return valid_address
+
+    def get_avatax_address(self):
+        """Format an address according to AvaTax REST v2 CreateTransaction."""
+        self.ensure_one()
+        if (self.partner_latitude or self.partner_longitude) and not any(
+            [self.street, self.city, self.zip]
+        ):
+            return {
+                "latitude": self.partner_latitude,
+                "longitude": self.partner_longitude,
+            }
+        return {
+            "city": self.city,
+            "country": self.country_id.code or None,
+            "line1": self.street or None,
+            "postalCode": self.zip,
+            "region": self.state_id.code or None,
+        }
 
     def multi_address_validation(self, validation_on_save=False):
         for partner in self:
@@ -214,8 +234,10 @@ class ResPartner(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         partners = super().create(vals_list)
-        avatax_config = self.env.company.get_avatax_config_company()
         for partner in partners:
+            avatax_config = (
+                partner.company_id or self.env.company
+            ).get_avatax_config_company()
             # Auto populate customer code, if not provided
             if not partner.customer_code:
                 partner.generate_cust_code()
@@ -231,9 +253,11 @@ class ResPartner(models.Model):
         if not self.env.context.get("avatax_writing") and any(
             x in vals for x in address_fields
         ):
-            partner = self.with_context(avatax_writing=True)
-            avatax_config = self.env.company.get_avatax_config_company()
-            if avatax_config.validation_on_save:
-                partner.multi_address_validation(validation_on_save=True)
-                partner.validated_on_save = True
+            for partner in self.with_context(avatax_writing=True):
+                avatax_config = (
+                    partner.company_id or self.env.company
+                ).get_avatax_config_company()
+                if avatax_config.validation_on_save:
+                    partner.multi_address_validation(validation_on_save=True)
+                    partner.validated_on_save = True
         return res

@@ -76,7 +76,7 @@ class AvaTaxRESTService:
         ):
             header_value = self.client.client_header.get("X-Avalara-Client")
         _logger.info(
-            "AvaTax X-Avalara-Client header: %s",
+            "AvaTax Certified Header X-Avalara-Client: %s",
             header_value or getattr(self.client, "client_id", ""),
         )
 
@@ -290,20 +290,28 @@ class AvaTaxRESTService:
             doc_date = fields.Date.to_string(doc_date)
         create_transaction = {
             "addresses": {
-                "shipFrom": {
-                    "city": origin.city,
-                    "country": origin.country_id.code or None,
-                    "line1": origin.street or None,
-                    "postalCode": origin.zip,
-                    "region": origin.state_id.code or None,
-                },
-                "shipTo": {
-                    "city": destination.city,
-                    "country": destination.country_id.code or None,
-                    "line1": destination.street or None,
-                    "postalCode": destination.zip,
-                    "region": destination.state_id.code or None,
-                },
+                "shipFrom": (
+                    origin.get_avatax_address()
+                    if hasattr(origin, "get_avatax_address")
+                    else {
+                        "city": origin.city,
+                        "country": origin.country_id.code or None,
+                        "line1": origin.street or None,
+                        "postalCode": origin.zip,
+                        "region": origin.state_id.code or None,
+                    }
+                ),
+                "shipTo": (
+                    destination.get_avatax_address()
+                    if hasattr(destination, "get_avatax_address")
+                    else {
+                        "city": destination.city,
+                        "country": destination.country_id.code or None,
+                        "line1": destination.street or None,
+                        "postalCode": destination.zip,
+                        "region": destination.state_id.code or None,
+                    }
+                ),
             },
             "lines": lineslist,
             # 'purchaseOrderNo": "2020-02-05-001"
@@ -357,6 +365,7 @@ class AvaTaxRESTService:
 
     def call(self, endpoint, company_code, doc_code, model=None, params=None):
         if self.is_log_enabled:
+            self._log_certified_client_header()
             _logger.info(
                 "Request Call %s(%s, %s, %s, %s)",
                 endpoint,
