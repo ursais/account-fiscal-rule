@@ -328,7 +328,11 @@ class AvaTaxRESTService:
                     "taxOverride": {
                         "type": "TaxDate",
                         "taxAmount": 0,
-                        "taxDate": fields.Date.to_string(invoice_date),
+                        "taxDate": (
+                            invoice_date
+                            if isinstance(invoice_date, str)
+                            else fields.Date.to_string(invoice_date)
+                        ),
                         "reason": "Return Items",
                     }
                 }

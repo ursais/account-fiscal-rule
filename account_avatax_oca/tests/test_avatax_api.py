@@ -100,7 +100,7 @@ class TestAccountAvalaraInternal(TestAvataxCommon):
             # test tax record is created for invoice lines
             self.assertEqual(
                 captured.mock_response.json()["lines"][0]["lineNumber"],
-                f"{self.invoice.invoice_line_ids[:1].id}",
+                self.invoice.invoice_line_ids[:1].id,
             )
             self.assertEqual(
                 captured.mock_response.json()["lines"][0]["itemCode"], "ID:0"
