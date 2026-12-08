@@ -372,26 +372,26 @@ class AccountMove(models.Model):
                     invoice.avatax_compute_taxes(commit=True)
         return res
 
-    # prepare_return in v12
-    def _reverse_move_vals(self, default_values, cancel=True):
-        # OVERRIDE
-        # Don't keep anglo-saxon lines if not cancelling an existing invoice.
-        move_vals = super()._reverse_move_vals(default_values, cancel=cancel)
-        move_vals.update(
-            {
-                "invoice_doc_no": self.name,
-                "invoice_date": default_values
-                and default_values.get("invoice_date")
-                or self.invoice_date,
-                "tax_on_shipping_address": self.tax_on_shipping_address,
-                "warehouse_id": self.warehouse_id.id,
-                "location_code": self.location_code,
-                "exemption_code": self.exemption_code or "",
-                "exemption_code_id": self.exemption_code_id.id or None,
-                "tax_address_id": self.tax_address_id.id,
-            }
+    def _reverse_moves(self, default_values_list=None, cancel=False):
+        if not default_values_list:
+            default_values_list = [{} for _move in self]
+        else:
+            default_values_list = [dict(vals) for vals in default_values_list]
+        for move, default_values in zip(self, default_values_list):
+            default_values.setdefault("invoice_doc_no", move.name)
+            default_values.setdefault("invoice_date", move.invoice_date)
+            default_values.setdefault(
+                "tax_on_shipping_address", move.tax_on_shipping_address
+            )
+            default_values.setdefault("warehouse_id", move.warehouse_id.id)
+            default_values.setdefault("location_code", move.location_code)
+            default_values.setdefault("exemption_code", move.exemption_code or "")
+            default_values.setdefault(
+                "exemption_code_id", move.exemption_code_id.id or False
+            )
+        return super()._reverse_moves(
+            default_values_list=default_values_list, cancel=cancel
         )
-        return move_vals
 
     # action_cancel in v12
     def button_draft(self):

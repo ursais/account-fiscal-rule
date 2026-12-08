@@ -318,3 +318,12 @@ class TestCertificationReadiness(common.TransactionCase):
             move.avatax_compute_taxes(commit=True)
             self.assertTrue(move.committed_to_avatax)
             company._validate_locks({"fiscalyear_lock_date": "2026-03-31"})
+
+            move.location_code = "WH-REV-1"
+            credit_note = move._reverse_moves(
+                [{"invoice_date": "2026-03-10", "date": "2026-03-10"}], cancel=False
+            )
+            self.assertEqual(credit_note.move_type, "out_refund")
+            self.assertEqual(credit_note.invoice_doc_no, move.name)
+            self.assertEqual(credit_note.location_code, "WH-REV-1")
+            self.assertEqual(credit_note.get_origin_tax_date(), move.invoice_date)
