@@ -1,10 +1,3 @@
 <odoo noupdate="1">
-    <!-- Ensure old deprecated buggy rule is removed -->
-    <delete model="ir.rule" search="[         ('model_id', '=', ref('model_avalara_salestax')),         '|',             ('domain_force', 'like', 'user.company_id.id'),             ('domain_force', '=', '[\'|\',(\'company_id\',\'=\',False),(\'company_id\',\'in\',company_ids])]')         ]"/>
-    <!--
-    company_id field was removed from Product Tax Codes,
-    and the corresponding record rule also.
-    This ensures the old record rule is removed from the database.
-    -->
-    <delete model="ir.rule" search="[('model_id', '=', ref('model_product_tax_code'))]"/>
+    <!-- Legacy ir.rule cleanups omitted in Odoo 20.0 (ir.access replaced ir.rule). -->
 </odoo>

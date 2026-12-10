@@ -5,7 +5,7 @@ class SaleOrder(models.Model):
     _inherit = "sale.order"
 
     @api.depends(
-        "order_line.tax_id", "order_line.price_unit", "amount_total", "amount_untaxed"
+        "order_line.tax_ids", "order_line.price_unit", "amount_total", "amount_untaxed"
     )
     def _compute_tax_totals(self):
         # Make the Sales Order data available to the AccountTax.compute_all() method
@@ -213,13 +213,13 @@ class SaleOrder(models.Model):
                     )
                 rate = round(tax_calculation * 100, 4)
                 tax = Tax.get_avalara_tax(rate, doc_type)
-                if tax not in line.tax_id:
+                if tax not in line.tax_ids:
                     line_taxes = (
                         tax
                         if avatax_config.override_line_taxes
-                        else tax | line.tax_id.filtered(lambda x: not x.is_avatax)
+                        else tax | line.tax_ids.filtered(lambda x: not x.is_avatax)
                     )
-                    line.tax_id = line_taxes
+                    line.tax_ids = line_taxes
                 line.tax_amt = tax_result_line["tax"]
         self.tax_amount = tax_result.get("totalTax")
         return True
@@ -350,11 +350,11 @@ class SaleOrderLine(models.Model):
             "amount": amount,
             "tax_code": tax_code,
             "id": line,
-            "tax_id": line.tax_id,
+            "tax_id": line.tax_ids,
         }
         return res
 
-    @api.onchange("product_uom_qty", "discount", "price_unit", "tax_id")
+    @api.onchange("product_uom_qty", "discount", "price_unit", "tax_ids")
     def onchange_reset_avatax_amount(self):
         """
         When changing quantities or prices, reset the Avatax computed amount.
@@ -365,7 +365,7 @@ class SaleOrderLine(models.Model):
             line.tax_amt = 0
             line.order_id.tax_amount = 0
 
-    @api.depends("product_uom_qty", "discount", "price_unit", "tax_id", "tax_amt")
+    @api.depends("product_uom_qty", "discount", "price_unit", "tax_ids", "tax_amt")
     def _compute_amount(self):
         """
         If we have a Avatax computed amount, use it instead of the Odoo computed one
